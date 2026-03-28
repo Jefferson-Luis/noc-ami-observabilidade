@@ -1,24 +1,72 @@
 services:
-  # 1. O motor que gera o relatório (você roda manualmente quando quiser atualizar)
+  # ==========================================
+  # STACK 1: SEU LABORATÓRIO DE DADOS (AMI)
+  # ==========================================
   gerador-relatorio:
     image: noc-ami-relatorio
     volumes:
       - .:/app
 
-  # 2. NOVIDADE: O Servidor que "entrega" o CSV via rede
   servidor-csv:
     image: python:3.9-slim
     working_dir: /app
     volumes:
       - .:/app
     command: python -m http.server 8000
-    # O Grafana vai conseguir ler aqui mesmo sem expor porta para o Windows
 
-    # 3. O Grafana para visualização
   dashboard-grafana:
     image: grafana/grafana-oss
     ports:
       - "3000:3000"
     environment:
-      - GF_INSTALL_PLUGINS=yesoreyeram-infinity-datasource
+      # Instalando o plugin do Infinity (CSV) e agora o do Zabbix!
+      - GF_INSTALL_PLUGINS=yesoreyeram-infinity-datasource,alexanderzobnin-zabbix-app
     restart: always
+
+  # ==========================================
+  # STACK 2: O MOTOR DE MONITORAMENTO ZABBIX
+  # ==========================================
+
+  # 1. Banco de Dados do Zabbix
+  zabbix-db:
+    image: postgres:15-alpine
+    environment:
+      - POSTGRES_USER=zabbix
+      - POSTGRES_PASSWORD=zabbix_senha
+      - POSTGRES_DB=zabbix
+    volumes:
+      - zabbix-db-data:/var/lib/postgresql/data
+    restart: always
+
+  # 2. O Zabbix Server (O Motor)
+  zabbix-server:
+    image: zabbix/zabbix-server-pgsql:alpine-7.0-latest
+    environment:
+      - DB_SERVER_HOST=zabbix-db
+      - POSTGRES_USER=zabbix
+      - POSTGRES_PASSWORD=zabbix_senha
+      - POSTGRES_DB=zabbix
+    depends_on:
+      - zabbix-db
+    restart: always
+
+  # 3. A Interface Web do Zabbix (Frontend)
+  zabbix-web:
+    image: zabbix/zabbix-web-nginx-pgsql:alpine-7.0-latest
+    ports:
+      - "8080:8080" # Acessaremos o Zabbix na porta 8080
+    environment:
+      - ZBX_SERVER_HOST=zabbix-server
+      - DB_SERVER_HOST=zabbix-db
+      - POSTGRES_USER=zabbix
+      - POSTGRES_PASSWORD=zabbix_senha
+      - POSTGRES_DB=zabbix
+      - PHP_TZ=America/Sao_Paulo
+    depends_on:
+      - zabbix-server
+      - zabbix-db
+    restart: always
+
+# Declarando o volume do banco de dados para não perder os dados ao desligar
+volumes:
+  zabbix-db-data:
